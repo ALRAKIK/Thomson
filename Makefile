@@ -8,8 +8,8 @@ FC   = gfortran
 LIBS = -llapack -lblas
 BIN  = Thomson
 
-# module files first: gcd_distance -> thomson_energy -> program
-SRC  = src/Clifford_distance.f90 src/Energy.f90 src/utilites.f90 src/Thomson.f90
+# module files first: gcd_distance -> thomson_energy -> thomson_symmetry -> program
+SRC  = src/Clifford_distance.f90 src/Energy.f90 src/Symmetry.f90 src/utilites.f90 src/Thomson.f90
 
 FFLAGS  = -O3 -mcpu=native -funroll-loops -fopenmp -cpp \
           -Wall -Wno-unused -Wno-unused-dummy-argument -fallow-argument-mismatch

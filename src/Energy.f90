@@ -21,7 +21,7 @@ module thomson_energy
   implicit none
 
   private
-  public :: energy , diff , energy_force , hessian , hessian_vec , madelung_print
+  public :: energy , diff , energy_force , hessian , hessian_vec , madelung_print , trig_tables , pair_axis
 
 contains
 
