@@ -343,7 +343,7 @@ program Thomson
                                                           "   (nearest-neighbour distance)   ", r0user > 0.d0)
           write(10,'(a,f24.16)') "   energy per site from the potentials = ", Echk/n_ele
           write(10,'(a)') ""
-          if (sym_on) then
+          if (sym_on .or. ns_ <= 2000) then
             write(10,'(a)') "             site      charge    multiplicity           M_A"
             do is = 1, ns_
               write(10,'(a,i10,f12.4,i14,f26.16)') "   ion ", sites(is), qch(sites(is)), mult(is), r0*phi(is)
