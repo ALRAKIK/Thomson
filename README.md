@@ -87,7 +87,7 @@ pip3 install customtkinter numpy
  
 # Build
 
-* build the program
+* build the program (OpenMP; set the number of threads with `export OMP_NUM_THREADS=8`)
   
 ```sh
 make Thomson
@@ -133,6 +133,8 @@ then the user can add any keywords for the list (with any order) :
 | distance (optional)          |`char` | show the euclidean and the geodesic matrix at the convergance |
 | animation (optional)         |`char` | make a video for the optimizations steps or if the user are at a fixed point (minimum or saddle point) gives a picture  |
 | animation origin (optional)  |`char` `char` | same as animation but force one electron to be at the origin of the torus [0,0,0] |
+| order K (optional)           |`char` `int` | order of the general Clifford distance (default 1 = the Clifford chord distance) |
+| symmetry (optional)          |`char` | find the translation symmetry of the geometry: energy and forces in O(mN) (m = inequivalent sites), optimisation keeps the symmetry, Hessian spectrum by Bloch's theorem (no dense Hessian) |
 
 geometry (the last keywork) , user have to define the input geometry below it until he reach the last number of electron like this: 
 
