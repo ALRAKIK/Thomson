@@ -24,6 +24,11 @@ module thomson_energy
   private
   public :: energy , diff , energy_force , hessian , hessian_vec , madelung_print , trig_tables , pair_axis
   public :: qch , set_charges , all_same_charge , site_potential , nearest_distance
+  public :: qp , use_quad , site_potential_q
+
+  ! ---- ! quadruple precision where the compiler has it (gfortran: real(16)), else double ! ---- !
+  integer, parameter :: qp = max(selected_real_kind(33, 4931), selected_real_kind(15, 307))
+  logical            :: use_quad = .false.
 
   double precision, allocatable :: qch(:)        ! charge of every site (default -1)
 
@@ -288,22 +293,30 @@ contains
 
   ! ---- ! phi(s) = sum_{j /= site(s)} q_j / D_K(x_site - x_j) for a list of sites ! ---- !
   subroutine site_potential(N, D, X, Lx, Ly, Lz, ns, sites, phi)
+    ! ---- ! compensated (Neumaier) summation: each thread keeps a sum and a correction ! ---- !
+    !$ use omp_lib
     integer         , intent(in)  :: N , D , ns , sites(ns)
     double precision, intent(in)  :: X(N,D) , Lx , Ly , Lz
     double precision, intent(out) :: phi(ns)
-    double precision, allocatable :: ch(:,:,:) , sh(:,:,:)
-    double precision              :: Lb(3) , a(3) , S , fk , fpk , fpp , p
-    integer                       :: K , is , i , j , k2
+    double precision, allocatable :: ch(:,:,:) , sh(:,:,:) , ps(:) , pc(:)
+    double precision              :: Lb(3) , a(3) , S , fk , fpk , fpp , sm , cm , term , tt
+    integer                       :: K , is , i , j , k2 , nth , t
     if (.not. allocated(gcd_c)) call gcd_set_order(1)
     call default_charges(N)
     K  = gcd_order
     Lb = (/ Lx , Ly , Lz /)
-    allocate(ch(K,D,N), sh(K,D,N))
+    nth = 1
+    !$ nth = omp_get_max_threads()
+    allocate(ch(K,D,N), sh(K,D,N), ps(0:nth-1), pc(0:nth-1))
     call trig_tables(N, D, X, Lb, K, ch, sh, a)
     do is = 1, ns
       i = sites(is)
-      p = 0.d0
-      !$omp parallel do private(j,k2,S,fk,fpk,fpp) reduction(+:p) schedule(static)
+      ps = 0.d0 ; pc = 0.d0
+      !$omp parallel private(t,j,k2,S,fk,fpk,fpp,sm,cm,term,tt)
+      t = 0
+      !$ t = omp_get_thread_num()
+      sm = 0.d0 ; cm = 0.d0
+      !$omp do schedule(static)
       do j = 1, N
         if (j == i) cycle
         S = 0.d0
@@ -311,12 +324,87 @@ contains
           call pair_axis(K, ch(:,k2,i), sh(:,k2,i), ch(:,k2,j), sh(:,k2,j), a(k2), fk, fpk, fpp)
           S = S + fk
         end do
-        p = p + qch(j)/sqrt(S)
+        term = qch(j)/sqrt(S)
+        tt = sm + term
+        if (abs(sm) >= abs(term)) then
+          cm = cm + ((sm - tt) + term)
+        else
+          cm = cm + ((term - tt) + sm)
+        end if
+        sm = tt
       end do
-      !$omp end parallel do
-      phi(is) = p
+      !$omp end do
+      ps(t) = sm ; pc(t) = cm
+      !$omp end parallel
+      sm = 0.d0 ; cm = sum(pc)
+      do t = 0, nth-1
+        tt = sm + ps(t)
+        if (abs(sm) >= abs(ps(t))) then
+          cm = cm + ((sm - tt) + ps(t))
+        else
+          cm = cm + ((ps(t) - tt) + sm)
+        end if
+        sm = tt
+      end do
+      phi(is) = sm + cm
     end do
-    deallocate(ch, sh)
+    deallocate(ch, sh, ps, pc)
+  end subroutine
+
+  ! ---- ! the same sum entirely in quadruple precision (positions, box, coefficients, sums) ! ---- !
+  subroutine site_potential_q(N, D, Xq, Lq, ns, sites, phiq)
+    !$ use omp_lib
+    integer         , intent(in)  :: N , D , ns , sites(ns)
+    real(qp)        , intent(in)  :: Xq(N,D) , Lq(3)
+    real(qp)        , intent(out) :: phiq(ns)
+    real(qp)        , allocatable :: c(:) , ps(:)
+    real(qp)                      :: piq , pr , S , f , t1 , c1 , s1 , cmh , smh , tmp , sm
+    integer                       :: K , is , i , j , k2 , m , jj , nth , t
+    call default_charges(N)
+    K   = gcd_order
+    piq = 4.0_qp*atan(1.0_qp)
+    allocate(c(K))
+    do m = 1, K                           ! c_m = 4 (-1)^(m+1)/m^2 prod_{j<=m} (K-j+1)/(K+j)
+      pr = 1.0_qp
+      do jj = 1, m
+        pr = pr*real(K-jj+1, qp)/real(K+jj, qp)
+      end do
+      c(m) = 4.0_qp*real((-1)**(m+1), qp)/real(m*m, qp)*pr
+    end do
+    nth = 1
+    !$ nth = omp_get_max_threads()
+    allocate(ps(0:nth-1))
+    do is = 1, ns
+      i = sites(is)
+      ps = 0.0_qp
+      !$omp parallel private(t,j,k2,m,S,f,t1,c1,s1,cmh,smh,tmp,sm)
+      t = 0
+      !$ t = omp_get_thread_num()
+      sm = 0.0_qp
+      !$omp do schedule(static)
+      do j = 1, N
+        if (j == i) cycle
+        S = 0.0_qp
+        do k2 = 1, D
+          t1  = piq*(Xq(j,k2) - Xq(i,k2))/Lq(k2)          ! = a u / 2 ,  a = 2 pi / L
+          c1  = cos(t1) ; s1 = sin(t1)
+          cmh = c1 ; smh = s1 ; f = c(1)*s1*s1
+          do m = 2, K                                     ! sin, cos of m t1 by rotation
+            tmp = cmh*c1 - smh*s1
+            smh = smh*c1 + cmh*s1
+            cmh = tmp
+            f   = f + c(m)*smh*smh
+          end do
+          S = S + 2.0_qp*f*(Lq(k2)/(2.0_qp*piq))**2
+        end do
+        sm = sm + real(qch(j), qp)/sqrt(S)
+      end do
+      !$omp end do
+      ps(t) = sm
+      !$omp end parallel
+      phiq(is) = sum(ps)
+    end do
+    deallocate(c, ps)
   end subroutine
 
   ! ---- ! nearest-neighbour distance (ordinary Euclidean, minimum image) from a list of sites ! ---- !

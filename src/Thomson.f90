@@ -12,6 +12,9 @@ program Thomson
       logical                          :: sym_done , madel
       integer                          :: ns(3) , ncell , i1 , i2 , i3 , ic
       double precision                 :: r0user
+      logical                          :: quadp
+      real(qp)                         :: Lq(3)
+      real(qp)        , allocatable    :: Xq(:,:) , Xq2(:,:)     ! quad copy of the geometry ("precision quad")
 
       double precision                 :: Lx , Ly , Lz
       double precision                 :: tol , E , beta , lambda , gnorm , gnorm0
@@ -60,7 +63,8 @@ program Thomson
 
       ! ---- ! memory allocation ! --- !
 
-      call read_extra(arg,ns,madel,r0user)
+      call read_extra(arg,ns,madel,r0user,quadp)
+      use_quad = quadp
 
       allocate (geo(n_ele,space), q(n_ele))
 
@@ -69,6 +73,10 @@ program Thomson
       ! ----- Generate first geometry ----- !
 
       call first_geo(arg,n_ele,space,Lx,Ly,Lz,typ,multi,geo,q,nlines)
+      if (use_quad) then
+        allocate (Xq(n_ele,space))
+        call read_geo_quad(arg,n_ele,space,multi,Lq,Xq)
+      end if
 
       ! ----- supercell n1 n2 n3 : the geometry is one unit cell (box = unit cell) ----- !
 
@@ -84,6 +92,12 @@ program Thomson
               if (space >= 2) g2(ic*n_ele+1:(ic+1)*n_ele,2) = geo(:,2) + i2*Ly
               if (space >= 3) g2(ic*n_ele+1:(ic+1)*n_ele,3) = geo(:,3) + i3*Lz
               q2(ic*n_ele+1:(ic+1)*n_ele) = q
+              if (use_quad) then
+                if (.not. allocated(Xq2)) allocate (Xq2(n_ele*ncell,space))
+                Xq2(ic*n_ele+1:(ic+1)*n_ele,1) = Xq(:,1) + i1*Lq(1)
+                if (space >= 2) Xq2(ic*n_ele+1:(ic+1)*n_ele,2) = Xq(:,2) + i2*Lq(2)
+                if (space >= 3) Xq2(ic*n_ele+1:(ic+1)*n_ele,3) = Xq(:,3) + i3*Lq(3)
+              end if
               ic = ic + 1
             end do
           end do
@@ -92,6 +106,10 @@ program Thomson
         Lx = Lx*ns(1) ; Ly = Ly*ns(2) ; Lz = Lz*ns(3)
         call move_alloc(g2, geo)
         call move_alloc(q2, q)
+        if (use_quad) then
+          call move_alloc(Xq2, Xq)
+          Lq = Lq*real(ns, qp)
+        end if
       end if
       call set_charges(n_ele,q)
       allocate (Eign(n_ele*space))
@@ -314,7 +332,10 @@ program Thomson
         subroutine ion_madelung()
           integer         , allocatable :: sites(:) , mult(:)
           double precision, allocatable :: phi(:)
+          real(qp)        , allocatable :: phiq(:)
+          real(qp)                      :: r0q , d2q , dxq
           double precision              :: r0 , Echk , qv , mmean , mdev
+          integer                       :: k2 , jj
           integer                       :: ns_ , is , j , cnt
           logical         , allocatable :: done(:)
           if (sym_on) then
@@ -327,26 +348,58 @@ program Thomson
             sites = (/ (is, is = 1, n_ele) /) ; mult = 1
             if (n_ele > 20000) write(10,'(a)') "madelung: no symmetry found, O(N^2) evaluation (add the keyword symmetry)"
           end if
-          allocate (phi(ns_))
-          call site_potential(n_ele,space,geo,Lx,Ly,Lz,ns_,sites,phi)
+          allocate (phi(ns_), phiq(ns_))
           if (r0user > 0.d0) then
             r0 = r0user
           else
             r0 = nearest_distance(n_ele,space,geo,Lx,Ly,Lz,ns_,sites)
+          end if
+          r0q = real(r0, qp)
+          if (use_quad) then
+            call site_potential_q(n_ele,space,Xq,Lq,ns_,sites,phiq)
+            phi = real(phiq, kind(1.d0))
+            if (r0user <= 0.d0) then                       ! R0 again, in quad, from the quad geometry
+              r0q = huge(1.0_qp)
+              do is = 1, ns_
+                do jj = 1, n_ele
+                  if (jj == sites(is)) cycle
+                  d2q = 0.0_qp
+                  do k2 = 1, space
+                    dxq = Xq(sites(is),k2) - Xq(jj,k2)
+                    dxq = dxq - Lq(k2)*anint(dxq/Lq(k2))
+                    d2q = d2q + dxq*dxq
+                  end do
+                  r0q = min(r0q, d2q)
+                end do
+              end do
+              r0q = sqrt(r0q)
+            end if
+          else
+            call site_potential(n_ele,space,geo,Lx,Ly,Lz,ns_,sites,phi)
+            phiq = real(phi, qp)
           end if
           Echk = 0.5d0*sum(mult*qch(sites)*phi)
           write(10,'(a)') "____________________________________________________________________________________________"
           write(10,'(a)') ""
           write(10,'(a)') "   Madelung constants   M_A = R0 * sum'_B q_B / D_K(A,B)"
           write(10,'(a,i4,a,i10)') "   order K = ", gcd_order, "      sites N = ", n_ele
-          write(10,'(a,f24.16,a)') "   R0 = ", r0, merge("   (given with keyword r0)        ", &
+          if (use_quad) then
+            write(10,'(a,i3,a)') "   precision: quad (", precision(1.0_qp), " digits)"
+          else
+            write(10,'(a)') "   precision: double, compensated summation"
+          end if
+          write(10,'(a,f40.34,a)') "   R0 = ", r0q, merge("   (given with keyword r0)        ", &
                                                           "   (nearest-neighbour distance)   ", r0user > 0.d0)
           write(10,'(a,f24.16)') "   energy per site from the potentials = ", Echk/n_ele
           write(10,'(a)') ""
           if (sym_on .or. ns_ <= 2000) then
             write(10,'(a)') "             site      charge    multiplicity           M_A"
             do is = 1, ns_
-              write(10,'(a,i10,f12.4,i14,f26.16)') "   ion ", sites(is), qch(sites(is)), mult(is), r0*phi(is)
+              if (use_quad) then
+                write(10,'(a,i10,f12.4,i14,f44.34)') "   ion ", sites(is), qch(sites(is)), mult(is), r0q*phiq(is)
+              else
+                write(10,'(a,i10,f12.4,i14,f26.16)') "   ion ", sites(is), qch(sites(is)), mult(is), r0*phi(is)
+              end if
             end do
           else
             write(10,'(a)') "                       charge      count               M_A (mean)        max |M - mean|"

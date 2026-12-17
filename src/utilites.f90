@@ -347,16 +347,17 @@ subroutine first_geo(arg,N,D,Lx,Ly,Lz,ra,mu,geo,q,nlines)
   end if
 end subroutine
 
-subroutine read_extra(arg,ns,madel,r0user)
-  ! ---- ! keywords:  supercell n1 n2 n3 | madelung | r0 value ! ---- !
+subroutine read_extra(arg,ns,madel,r0user,quad)
+  ! ---- ! keywords:  supercell n1 n2 n3 | madelung | r0 value | precision quad ! ---- !
   implicit none
   character (len = 50 ), intent(in)          :: arg
   integer              , intent(out)         :: ns(3)
   logical              , intent(out)         :: madel
   double precision     , intent(out)         :: r0user
-  character (len = 20 )                      :: key
+  logical              , intent(out)         :: quad
+  character (len = 20 )                      :: key , val
   integer                                    :: ios
-  ns = 1 ; madel = .false. ; r0user = -1.d0
+  ns = 1 ; madel = .false. ; r0user = -1.d0 ; quad = .false.
   open (23, file = arg, status = 'old')
   do
     read (23, *, iostat = ios) key
@@ -368,6 +369,10 @@ subroutine read_extra(arg,ns,madel,r0user)
       if (ios /= 0) ns = 1
     else if (trim(key) == "madelung") then
       madel = .true.
+    else if (trim(key) == "precision") then
+      backspace (23)
+      read (23, *, iostat = ios) key , val
+      quad = (ios == 0 .and. trim(val) == "quad")
     else if (trim(key) == "r0") then
       backspace (23)
       read (23, *, iostat = ios) key , r0user
@@ -998,3 +1003,40 @@ subroutine matout(m,n,A,file_index)
   enddo
 
 end subroutine matout
+
+
+subroutine read_geo_quad(arg,N,D,mu,Lq,Xq)
+  ! ---- ! box and geometry again, in quadruple precision (for "precision quad") ! ---- !
+  use thomson_energy, only : qp
+  implicit none
+  character (len = 50 ), intent(in)          :: arg
+  integer              , intent(in)          :: N , D
+  character (len = 20 ), intent(in)          :: mu
+  real(qp)             , intent(out)         :: Lq(3) , Xq(N,D)
+  character (len = 20 )                      :: key
+  character (len = 512)                      :: line
+  integer                                    :: ios , k , null
+  Lq = 2.0_qp*acos(-1.0_qp)
+  open (24, file = arg, status = 'old')
+  do
+    read (24, '(a)', iostat = ios) line
+    if (ios /= 0) exit
+    read (line, *, iostat = ios) key
+    if (ios /= 0) cycle
+    if (trim(key) == "box:") then
+      read (line, *) key , Lq
+    else if (trim(key) == "geometry") then
+      do k = 1, N
+        read (24, '(a)') line
+        read (line, *) null , Xq(k,1:D)
+      end do
+      exit
+    end if
+  end do
+  close (24)
+  if (mu == "multiply") then
+    do k = 1, D
+      Xq(:,k) = Xq(:,k)*Lq(k)
+    end do
+  end if
+end subroutine

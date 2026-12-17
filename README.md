@@ -138,6 +138,7 @@ then the user can add any keywords for the list (with any order) :
 | supercell n1 n2 n3 (optional) |`char` `int` `int` `int` | the geometry is one unit cell and the box is the unit cell; the program builds the n1 x n2 x n3 supercell |
 | madelung (optional)          |`char` | fixed lattice (no optimisation, no Hessian): prints the Madelung constant of every inequivalent ion, M_A = R0 sum' q_B / D_K(A,B), R0 = nearest-neighbour distance |
 | r0 value (optional)          |`char` `real` | use this R0 instead of the nearest-neighbour distance |
+| precision quad (optional)    |`char` `char` | with madelung: box, geometry and the Madelung sums in quadruple precision (gfortran real(16); where the compiler has no quad, the program prints 15 digits and runs in double). Without it the sums are double with compensated summation |
 
 geometry (the last keywork) , user have to define the input geometry below it until he reach the last number of electron like this (an optional last column gives the charge of the particle, default -1): 
 
