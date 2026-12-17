@@ -9,12 +9,16 @@ program Thomson
       ! ----------- !  variable declaration ! ----------- !
 
       integer                          :: n_ele , space , nlines , iter , itermax , nthreads , nr
-      logical                          :: sym_done
+      logical                          :: sym_done , madel
+      integer                          :: ns(3) , ncell , i1 , i2 , i3 , ic
+      double precision                 :: r0user
 
       double precision                 :: Lx , Ly , Lz
       double precision                 :: tol , E , beta , lambda , gnorm , gnorm0
       double precision                 :: t_start , t_end , fac
       double precision, allocatable    :: Eign   (:)
+      double precision, allocatable    :: q      (:)       ! charges (last column of the geometry, default -1)
+      double precision, allocatable    :: g2     (:,:) , q2(:)
       double precision, allocatable    :: geo    (:,:)     ! positions        X(N,D)
       ! ---- ! with "symmetry" the vectors below hold only the m inequivalent sites ! ---- !
       double precision, allocatable    :: Xr     (:,:)     ! positions of the inequivalent sites
@@ -56,13 +60,42 @@ program Thomson
 
       ! ---- ! memory allocation ! --- !
 
-      allocate (geo(n_ele,space), Eign(n_ele*space))
+      call read_extra(arg,ns,madel,r0user)
+
+      allocate (geo(n_ele,space), q(n_ele))
 
       iter = 0
 
       ! ----- Generate first geometry ----- !
 
-      call first_geo(arg,n_ele,space,Lx,Ly,Lz,typ,multi,geo,nlines)
+      call first_geo(arg,n_ele,space,Lx,Ly,Lz,typ,multi,geo,q,nlines)
+
+      ! ----- supercell n1 n2 n3 : the geometry is one unit cell (box = unit cell) ----- !
+
+      ns(space+1:3) = 1
+      ncell = product(ns)
+      if (ncell > 1) then
+        allocate (g2(n_ele*ncell,space), q2(n_ele*ncell))
+        ic = 0
+        do i3 = 0, ns(3)-1
+          do i2 = 0, ns(2)-1
+            do i1 = 0, ns(1)-1
+              g2(ic*n_ele+1:(ic+1)*n_ele,1) = geo(:,1) + i1*Lx
+              if (space >= 2) g2(ic*n_ele+1:(ic+1)*n_ele,2) = geo(:,2) + i2*Ly
+              if (space >= 3) g2(ic*n_ele+1:(ic+1)*n_ele,3) = geo(:,3) + i3*Lz
+              q2(ic*n_ele+1:(ic+1)*n_ele) = q
+              ic = ic + 1
+            end do
+          end do
+        end do
+        n_ele = n_ele*ncell
+        Lx = Lx*ns(1) ; Ly = Ly*ns(2) ; Lz = Lz*ns(3)
+        call move_alloc(g2, geo)
+        call move_alloc(q2, q)
+      end if
+      call set_charges(n_ele,q)
+      allocate (Eign(n_ele*space))
+      if (madel) itermax = 0
 
       open(10,file='rand.out')
 
@@ -90,7 +123,7 @@ program Thomson
       write(10,'(a)') "                                       ((  The starting Geometry  ))  "
       write(10,*) ""
 
-      call print_geo(n_ele,space,geo,10)
+      call print_geo_small(n_ele,space,geo,10)
 
       call eval_EF()
 
@@ -185,7 +218,7 @@ program Thomson
         write(10,'(a,i7)') "Loop = " , iter
         write(10,'(a)') ""
         write(10,'(a)') "The geometry after the optimization:"
-        call print_geo(n_ele,space,geo,10)
+        call print_geo_small(n_ele,space,geo,10)
         write(10,'(a)') "____________________________________________________________________________________________"
         write(10,'(a)') ""
         write(10,'(a,f24.16,a,E8.2)') "The energy after optimization =   ",  E , "     |   The derivative =  ", gnorm
@@ -204,13 +237,13 @@ program Thomson
       if (show /= "show") then
         write(10,'(a)') ""
         write(10,'(a)') "The final geometry after the optimization:"
-        call print_geo(n_ele,space,geo,10)
+        call print_geo_small(n_ele,space,geo,10)
       end if
 
       ! ---- ! dense Hessian once, at the final geometry (not needed with symmetry) ! ---- !
 
       sym_done = .false.
-      if (hess == "hessian" .or. .not. sym_on) then
+      if (hess == "hessian" .or. (.not. sym_on .and. .not. madel)) then
         allocate (H(n_ele*space,n_ele*space))
         call hessian(n_ele,space,geo,Lx,Ly,Lz,H)
       end if
@@ -229,6 +262,9 @@ program Thomson
 
       call madelung_print(n_ele,space,E,Lx,Ly,Lz,10)
 
+      if (madel) then
+        call ion_madelung()
+      else
       if (sym_on) call sym_spectrum(n_ele,space,geo,Lx,Ly,Lz,10,sym_done)
       if (.not. sym_done) then
         if (sym_on) write(10,'(a)') "symmetry: the k-grid is too large, the full Hessian is diagonalised instead"
@@ -236,8 +272,9 @@ program Thomson
           allocate (H(n_ele*space,n_ele*space))
           call hessian(n_ele,space,geo,Lx,Ly,Lz,H)
         end if
-        call diagonalize_matrix(n_ele*space,H,Eign,10)
-      end if
+          call diagonalize_matrix(n_ele*space,H,Eign,10)
+        end if
+        end if
 
       if (animation == "animation") then
         close(4)
@@ -261,6 +298,78 @@ program Thomson
       close(10)
 
       contains
+
+        ! ---- ! print the geometry only for small systems ! ---- !
+        subroutine print_geo_small(N,D,X,io)
+          integer         , intent(in) :: N , D , io
+          double precision, intent(in) :: X(N,D)
+          if (N <= 5000) then
+            call print_geo(N,D,X,io)
+          else
+            write(io,'(a,i10,a)') "   (geometry of ", N, " sites not printed)"
+          end if
+        end subroutine
+
+        ! ---- ! Madelung constant of every inequivalent ion: M_A = R0 sum'_B q_B / D_K(A,B) ! ---- !
+        subroutine ion_madelung()
+          integer         , allocatable :: sites(:) , mult(:)
+          double precision, allocatable :: phi(:)
+          double precision              :: r0 , Echk , qv , mmean , mdev
+          integer                       :: ns_ , is , j , cnt
+          logical         , allocatable :: done(:)
+          if (sym_on) then
+            ns_ = msym
+            allocate (sites(ns_), mult(ns_))
+            sites = rep(1:msym) ; mult = nT
+          else
+            ns_ = n_ele
+            allocate (sites(ns_), mult(ns_))
+            sites = (/ (is, is = 1, n_ele) /) ; mult = 1
+            if (n_ele > 20000) write(10,'(a)') "madelung: no symmetry found, O(N^2) evaluation (add the keyword symmetry)"
+          end if
+          allocate (phi(ns_))
+          call site_potential(n_ele,space,geo,Lx,Ly,Lz,ns_,sites,phi)
+          if (r0user > 0.d0) then
+            r0 = r0user
+          else
+            r0 = nearest_distance(n_ele,space,geo,Lx,Ly,Lz,ns_,sites)
+          end if
+          Echk = 0.5d0*sum(mult*qch(sites)*phi)
+          write(10,'(a)') "____________________________________________________________________________________________"
+          write(10,'(a)') ""
+          write(10,'(a)') "   Madelung constants   M_A = R0 * sum'_B q_B / D_K(A,B)"
+          write(10,'(a,i4,a,i10)') "   order K = ", gcd_order, "      sites N = ", n_ele
+          write(10,'(a,f24.16,a)') "   R0 = ", r0, merge("   (given with keyword r0)        ", &
+                                                          "   (nearest-neighbour distance)   ", r0user > 0.d0)
+          write(10,'(a,f24.16)') "   energy per site from the potentials = ", Echk/n_ele
+          write(10,'(a)') ""
+          if (sym_on) then
+            write(10,'(a)') "             site      charge    multiplicity           M_A"
+            do is = 1, ns_
+              write(10,'(a,i10,f12.4,i14,f26.16)') "   ion ", sites(is), qch(sites(is)), mult(is), r0*phi(is)
+            end do
+          else
+            write(10,'(a)') "                       charge      count               M_A (mean)        max |M - mean|"
+            allocate (done(ns_)) ; done = .false.
+            do is = 1, ns_
+              if (done(is)) cycle
+              qv = qch(sites(is)) ; cnt = 0 ; mmean = 0.d0
+              do j = is, ns_
+                if (.not. done(j) .and. abs(qch(sites(j)) - qv) < 1.d-12) then
+                  cnt = cnt + 1 ; mmean = mmean + r0*phi(j)
+                end if
+              end do
+              mmean = mmean/cnt ; mdev = 0.d0
+              do j = is, ns_
+                if (.not. done(j) .and. abs(qch(sites(j)) - qv) < 1.d-12) then
+                  mdev = max(mdev, abs(r0*phi(j) - mmean)) ; done(j) = .true.
+                end if
+              end do
+              write(10,'(a,f12.4,i11,f26.16,es18.4)') "   ion (charge) ", qv, cnt, mmean, mdev
+            end do
+          end if
+          write(10,'(a)') ""
+        end subroutine
 
         ! ---- ! energy and force (full, or on the inequivalent sites) ! ---- !
         subroutine eval_EF()

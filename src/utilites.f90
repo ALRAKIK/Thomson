@@ -296,85 +296,86 @@ write(file_index,'(a)') ""
 
 end subroutine
 
-subroutine first_geo(arg,N,D,Lx,Ly,Lz,ra,mu,geo,nlines)
-      
-  implicit none 
-
-  ! ---- ! input  ! ---- ! 
-  
-  integer              , intent(in)          :: N  , D 
-  double precision     , intent(in)          :: Lx , Ly , Lz 
+subroutine first_geo(arg,N,D,Lx,Ly,Lz,ra,mu,geo,q,nlines)
+  ! ---- ! geometry lines:  index  x (y (z))  [charge]     charge default -1 ! ---- !
+  implicit none
+  integer              , intent(in)          :: N  , D
+  double precision     , intent(in)          :: Lx , Ly , Lz
   character (len = 50 ), intent(in)          :: arg
   character (len = 20 ), intent(in)          :: mu , ra
-  integer              , intent(in)          :: nlines 
-  
-  ! ---- ! local  ! ---- !  
-
-  integer                                    :: i , k 
-  integer                                    :: null 
+  integer              , intent(in)          :: nlines
+  double precision      , intent(out)        :: geo(N,D) , q(N)
+  integer                                    :: i , k , null , ios
   character (len = 10 )                      :: geob , geoa
-  
-  
-  ! ---- ! output ! ---- !  
-  
-  double precision      , intent(out)        :: geo(N,D)
-  
-  ! ---- ! code  ! ---- !
-    
-    
-      
-  if (ra == "random") then 
+  character (len = 512)                      :: line
+  q = -1.d0
+  if (ra == "random") then
     call random_number(geo)
   else
-  
-  geob   = "geometry"  
-  
+  geob   = "geometry"
   open (5,file = arg)
-        
   do i=1,nlines
     read (5,*,end=2) geoa
     if (geoa .EQ. geob) then
       backspace (5)
       read  (5,*) geoa
       do k = 1,N
-        if      (D == 3) then 
-            read  (5,*)  null , geo(k,1) , geo(k,2) , geo(k,3)   
-        else if (D == 2) then 
-            read  (5,*)  null , geo(k,1) , geo(k,2)
-        else if (D == 1) then
-            read  (5,*)  null , geo(k,1) 
-        end if 
-      end do 
+        read (5,'(a)') line
+        read (line,*,iostat=ios) null , geo(k,1:D) , q(k)
+        if (ios /= 0) then
+          q(k) = -1.d0
+          read (line,*) null , geo(k,1:D)
+        end if
+      end do
       close(5)
       exit
-    end if 
+    end if
   end do
-    
   2 close (5)
-  
-  end if 
-  
-  if (mu == "multiply") then 
-
-      if      (D == 3) then 
-      
-      geo(:,1) = geo(:,1)* Lx 
+  end if
+  if (mu == "multiply") then
+      if      (D == 3) then
+      geo(:,1) = geo(:,1)* Lx
       geo(:,2) = geo(:,2)* Ly
       geo(:,3) = geo(:,3)* Lz
-      
-      else if (D == 2) then 
-      
-      geo(:,1) = geo(:,1)* Lx 
-      geo(:,2) = geo(:,2)* Ly
-      
-      else if (D == 1) then
-      
+      else if (D == 2) then
       geo(:,1) = geo(:,1)* Lx
-      
-      end if 
-      
-  end if 
+      geo(:,2) = geo(:,2)* Ly
+      else if (D == 1) then
+      geo(:,1) = geo(:,1)* Lx
+      end if
+  end if
+end subroutine
 
+subroutine read_extra(arg,ns,madel,r0user)
+  ! ---- ! keywords:  supercell n1 n2 n3 | madelung | r0 value ! ---- !
+  implicit none
+  character (len = 50 ), intent(in)          :: arg
+  integer              , intent(out)         :: ns(3)
+  logical              , intent(out)         :: madel
+  double precision     , intent(out)         :: r0user
+  character (len = 20 )                      :: key
+  integer                                    :: ios
+  ns = 1 ; madel = .false. ; r0user = -1.d0
+  open (23, file = arg, status = 'old')
+  do
+    read (23, *, iostat = ios) key
+    if (ios /= 0) exit
+    if (trim(key) == "geometry") exit
+    if (trim(key) == "supercell") then
+      backspace (23)
+      read (23, *, iostat = ios) key , ns
+      if (ios /= 0) ns = 1
+    else if (trim(key) == "madelung") then
+      madel = .true.
+    else if (trim(key) == "r0") then
+      backspace (23)
+      read (23, *, iostat = ios) key , r0user
+      if (ios /= 0) r0user = -1.d0
+    end if
+  end do
+  close (23)
+  ns = max(ns, 1)
 end subroutine
 
 subroutine print_geo(N,D,geo,file_index)

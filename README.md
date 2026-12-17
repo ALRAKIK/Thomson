@@ -135,8 +135,11 @@ then the user can add any keywords for the list (with any order) :
 | animation origin (optional)  |`char` `char` | same as animation but force one electron to be at the origin of the torus [0,0,0] |
 | order K (optional)           |`char` `int` | order of the general Clifford distance (default 1 = the Clifford chord distance) |
 | symmetry (optional)          |`char` | find the translation symmetry of the geometry: energy and forces in O(mN) (m = inequivalent sites), optimisation keeps the symmetry, Hessian spectrum by Bloch's theorem (no dense Hessian) |
+| supercell n1 n2 n3 (optional) |`char` `int` `int` `int` | the geometry is one unit cell and the box is the unit cell; the program builds the n1 x n2 x n3 supercell |
+| madelung (optional)          |`char` | fixed lattice (no optimisation, no Hessian): prints the Madelung constant of every inequivalent ion, M_A = R0 sum' q_B / D_K(A,B), R0 = nearest-neighbour distance |
+| r0 value (optional)          |`char` `real` | use this R0 instead of the nearest-neighbour distance |
 
-geometry (the last keywork) , user have to define the input geometry below it until he reach the last number of electron like this: 
+geometry (the last keywork) , user have to define the input geometry below it until he reach the last number of electron like this (an optional last column gives the charge of the particle, default -1): 
 
 ```sh
 geometry

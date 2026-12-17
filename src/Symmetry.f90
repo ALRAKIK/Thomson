@@ -17,7 +17,7 @@
 module thomson_symmetry
 
   use gcd_distance
-  use thomson_energy , only : trig_tables , pair_axis
+  use thomson_energy , only : trig_tables , pair_axis , qch
   implicit none
 
   logical                       :: sym_on = .false.
@@ -79,9 +79,9 @@ contains
     end do
   end subroutine
 
-  integer function find_point(y)
-    ! ---- ! index of the site at fractional position y (mod 1), 0 if none ! ---- !
-    double precision, intent(in) :: y(:)
+  integer function find_point(y, qreq)
+    ! ---- ! index of the site of charge qreq at fractional position y (mod 1), 0 if none ! ---- !
+    double precision, intent(in) :: y(:) , qreq
     integer                      :: ib(3) , o(3) , d , i , o1 , o2 , o3 , hi(3)
     double precision             :: dy
     logical                      :: same
@@ -105,7 +105,7 @@ contains
                 exit
               end if
             end do
-            if (same) then
+            if (same .and. abs(qch(i) - qreq) < 1.d-12) then
               find_point = i
               return
             end if
@@ -151,7 +151,7 @@ contains
       ok = .true.
       do i = 1, N
         y(1:D) = yf(:,i) + t(1:D)
-        if (find_point(y(1:D)) == 0) then
+        if (find_point(y(1:D), qch(i)) == 0) then
           ok = .false.
           exit
         end if
@@ -162,7 +162,7 @@ contains
         do
           do i = 1, np
             y(1:D) = yf(:,prev(i)) + t(1:D)
-            cur(i) = find_point(y(1:D))
+            cur(i) = find_point(y(1:D), qch(prev(i)))
           end do
           if (inT(cur(1))) exit
           do i = 1, np
@@ -174,7 +174,7 @@ contains
         ! ---- ! the whole coset t + T fails as well ! ---- !
         do k = 1, nT
           y(1:D) = yf(:,j) + yf(:,tlist(k)) - yf(:,1)
-          q = find_point(y(1:D))
+          q = find_point(y(1:D), qch(j))
           if (q /= 0) rej(q) = .true.
         end do
       end if
@@ -198,7 +198,7 @@ contains
       msym = msym + 1 ; rep(msym) = i
       do k = 1, nT
         y(1:D) = yf(:,i) + tr(1:D,k)
-        q = find_point(y(1:D))
+        q = find_point(y(1:D), qch(i))
         orb(q) = msym ; tix(q) = k
       end do
     end do
@@ -285,13 +285,13 @@ contains
         call pair_axis(K, ch(:,k2,i), sh(:,k2,i), ch(:,k2,j), sh(:,k2,j), a3(k2), fk(k2), fpk(k2), fppk(k2))
         S = S + fk(k2)
       end do
-      r = 1.d0/sqrt(S) ; r3 = r*r*r
+      r = qch(i)*qch(j)/sqrt(S) ; r3 = r/S                    ! q_i q_j S^(-1/2) , S^(-3/2)
       E = E + r
       do k2 = 1, D
         Fr(a,k2) = Fr(a,k2) + 0.5d0*r3*fpk(k2)
       end do
       if (nv > 0) then
-        r5 = r3*r*r
+        r5 = r3/S
         do k2 = 1, D
           do l = 1, D
             h(k2,l) = 0.75d0*r5*fpk(k2)*fpk(l)
@@ -356,7 +356,7 @@ contains
           call pair_axis(K, ch(:,k2,i), sh(:,k2,i), ch(:,k2,j), sh(:,k2,j), a3(k2), fk(k2), fpk(k2), fppk(k2))
           S = S + fk(k2)
         end do
-        r = 1.d0/sqrt(S) ; r3 = r*r*r ; r5 = r3*r*r
+        r = qch(i)*qch(j)/sqrt(S) ; r3 = r/S ; r5 = r3/S
         do k2 = 1, D
           do l = 1, D
             h(k2,l) = 0.75d0*r5*fpk(k2)*fpk(l)
