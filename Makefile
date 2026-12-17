@@ -1,28 +1,38 @@
-GF90 = gfortran
+# ------------------------------------------------------------------ #
+#  Thomson : make Thomson   (optimised, OpenMP)                       #
+#            make Thomson_d (debug: bounds checks, no optimisation)   #
+#  threads : export OMP_NUM_THREADS=8   (default: all cores)          #
+# ------------------------------------------------------------------ #
 
+FC   = gfortran
 LIBS = -llapack -lblas
+BIN  = Thomson
 
-MPI_FLAGS = -DUSE_MPI
+# module files first: gcd_distance -> thomson_energy -> program
+SRC  = src/Clifford_distance.f90 src/Energy.f90 src/utilites.f90 src/Thomson.f90
 
-BIN = Thomson
+FFLAGS  = -O3 -mcpu=native -funroll-loops -fopenmp -cpp \
+          -Wall -Wno-unused -Wno-unused-dummy-argument -fallow-argument-mismatch
 
-FFFLAGS = -Wall -g -msse4.2 -fcheck=all -Waliasing -Wampersand -Wconversion -Wsurprising -Wintrinsics-std -Wno-tabs -Wintrinsic-shadow -Wline-truncation -Wreal-q-constant
-
-FFLAGS = -Wall -Wno-unused -Wno-unused-dummy-argument -O3 -fallow-argument-mismatch -g -mcpu=native -funroll-loops -cpp
+FFLAGS_D = -O0 -g -fopenmp -cpp -fcheck=all -fbacktrace -Wall -Wno-unused \
+           -Wno-unused-dummy-argument -fallow-argument-mismatch
 
 help:
-	@echo  " -----------------------------------------\n to make the code you should do :  \n ----------------------------------------- \n make Thomson |  to compiled with gfortran \n -----------------------------------------";\
- 
+	@echo " -----------------------------------------"
+	@echo "  make Thomson    | optimised + OpenMP"
+	@echo "  make Thomson_d  | debug build"
+	@echo "  make clean"
+	@echo " -----------------------------------------"
 
-Thomson:
-	$(GF90) src/*.f90 -o $(BIN) $(FFLAGS) $(LIBS)
+Thomson: $(SRC)
+	$(FC) $(FFLAGS) $(SRC) -o $(BIN) $(LIBS)
+	@rm -f *.mod
 
-    
+Thomson_d: $(SRC)
+	$(FC) $(FFLAGS_D) $(SRC) -o $(BIN) $(LIBS)
+	@rm -f *.mod
+
 clean:
-	$(RM)  $(BIN)  animation.mp4 data.out figure.png test fort.4 fort.3 energy.dat data_frame.dat Energy_parallel.out
+	$(RM) $(BIN) *.mod animation.mp4 data.out figure.png test fort.4 fort.3 energy.dat data_frame.dat
 
-Thomson_d: 
-	$(GF90) src/*.f90 -o $(BIN) $(FFFLAGS) $(LIBS)
- 
-Thomson_mpi:
-	mpif90 src/*.f90 -o $(BIN) $(FFLAGS) $(MPI_FLAGS) $(LIBS) 
+.PHONY: help clean Thomson Thomson_d

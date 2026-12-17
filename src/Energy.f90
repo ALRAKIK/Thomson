@@ -1,380 +1,249 @@
-subroutine energy(N,D,X,Lx,Ly,Lz,E)
-	
-  implicit none 
-  
-  ! ---- ! input  ! ---- ! 
-  
-  integer               , intent(in)         :: N , D  
-  double precision      , intent(in)         :: Lx , Ly , Lz 
-  double precision      , intent(in)         :: X(N,D)
-  
-  ! ---- ! local  ! ---- !  
-  
-  integer                                    :: i , j 
-  double precision , parameter               :: pi = acos(-1.0d0)
-  double precision                           :: LLx , LLy , LLz
-  double precision                           :: ax  ,  ay , az  
-  
-  ! ---- ! output ! ---- !  
-   
-  double precision     , intent(out)         :: E
-  
-  
-  ! ---- ! code  ! ---- !
-	
-  E = 0.d0
+! ---------------------------------------------------------------------------------- !
+!  Coulomb energy, force, Hessian and Hessian-vector products of N electrons on a      !
+!  D-dimensional Clifford torus, with the general Clifford distance of order K         !
+!  (module gcd_distance):                                                              !
+!                                                                                      !
+!     E = sum_{i<j} S_ij^(-1/2) ,   S_ij = sum_d f_d(x_i,d - x_j,d) ,  f_d = D_K^2     !
+!                                                                                      !
+!  K = 1 reproduces the original expressions (f = (2-2cos(a u))/a^2).                  !
+!  Layout as before: X(N,D), index i + (d-1) N ; "der"/F is the force -dE/dx.          !
+!                                                                                      !
+!  Speed-ups (results unchanged):                                                      !
+!   * cos/sin(m a x/2) are tabulated once per electron (O(N K D) trig calls);          !
+!     a pair then needs only multiply-adds:                                            !
+!        sin(m a u/2) = s_i c_j - c_i s_j ,  cos(m a u/2) = c_i c_j + s_i s_j          !
+!   * pair loops are parallel with OpenMP (array reductions or row ownership)          !
+!   * hessian_vec gives H v without building the dense DN x DN Hessian                 !
+! ---------------------------------------------------------------------------------- !
+module thomson_energy
 
-  LLx = 2.d0*pi/Lx
-  LLy = 2.d0*pi/Ly
-  LLz = 2.d0*pi/Lz
-
-
-  if (D == 3) then 
-   
-  do i = 1,N-1
-    do j = i+1,N
-        
-        ax = abs(X(i,1)-X(j,1))         
-        ax = ax - nint(ax/Lx)*Lx
-        
-        ay = abs(X(i,2)-X(j,2))     
-        ay = ay - nint(ay/Ly)*Ly
-        
-        az = abs(X(i,3)-X(j,3)) 
-        az = az - nint(az/Lz)*Lz
-
-		
-        E = E + (LLx**(-2)*(2.d0-2.d0*cos(LLx*ax))+LLy**(-2)*(2.d0-2.d0*cos(LLy*ay))+LLz**(-2)*(2.d0-2.d0*cos(LLz*az)))**(-0.5d0)
-      
-    end do
-  end do 
-	 
-  end if 
-
-  if (D == 2) then 
-    
-  do i = 1,N-1
-    do j= i+1,N
-		
-		
-      ax = abs(X(i,1)-X(j,1))         
-      ax = ax - nint(ax/Lx)*Lx
-        
-      ay = abs(X(i,2)-X(j,2))     
-      ay = ay - nint(ay/Ly)*Ly
-		
-      E = E + (LLx**(-2.d0)*(2.d0-2.d0*cos(LLx*ax))+LLy**(-2.d0)*(2.d0-2.d0*cos(LLy*ay)))**(-0.5d0)
-      
-    
-    end do
-  end do 
-     
-  end if 
-
-  if (D == 1) then 
-    
-  do i = 1,N-1
-    do j=i+1,N
-		
-		
-      ax = abs(X(i,1)-X(j,1))         
-      ax = ax - nint(ax/Lx)*Lx
-        
-      E = E +(LLx**(-2.d0)*(2.d0-2.d0*cos(LLx*ax)))**(-0.5d0)
-      
-      
-    end do
-  end do 
-    
-  end if 
-	
-  end subroutine
-  
-  subroutine diff(N,D,X,Lx,Ly,Lz,der)
-	
+  use gcd_distance
   implicit none
-  
-  ! ---- ! input  ! ---- ! 
-  
-  integer               , intent(in)         :: N , D  
-  double precision      , intent(in)         :: Lx , Ly , Lz 
-  double precision      , intent(in)         :: X(N,D)
-  
-  ! ---- ! local  ! ---- !  
-  
-  integer                                    :: i , j 
-  double precision , parameter               :: pi = acos(-1.0d0)
-  double precision                           :: LLx , LLy , LLz
-  double precision                           :: ax  ,  ay , az  
-  double precision                           :: dist 
-  double precision                           :: df(D*N,D*N)
-  
-  ! ---- ! output ! ---- !  
-   
-  double precision     , intent(out)         :: der(D*N,1)
-  
-  
-  ! ---- ! code  ! ---- !
-  
-  der(:,:) = 0.d0
-  df (:,:) = 0.d0
-  
-  LLx = 2.d0*pi/Lx
-  LLy = 2.d0*pi/Ly
-  LLz = 2.d0*pi/Lz
 
-	
-  if ( D == 3 ) then 
+  private
+  public :: energy , diff , energy_force , hessian , hessian_vec , madelung_print
 
-  do i=1,N-1
-    do j=i+1,N
-			
-        ax = X(i,1)-X(j,1)         
-        
-        ay = X(i,2)-X(j,2)     
-        
-        az = X(i,3)-X(j,3) 
-                
-        dist = (LLx**(-2)*(2.d0-2.d0*cos(LLx*ax))+LLy**(-2)*(2.d0-2.d0*cos(LLy*ay))+LLz**(-2)*(2.d0-2.d0*cos(LLz*az)))
-        
-        df(i,j)         =  - dist**(-1.5d0)*LLx**(-1.d0)*sin(LLx*ax) 
-        df(i+N,j+N)     =  - dist**(-1.5d0)*LLy**(-1.d0)*sin(LLy*ay)
-        df(i+2*N,j+2*N) =  - dist**(-1.5d0)*LLz**(-1.d0)*sin(LLz*az)
-        
+contains
+
+  ! ---- ! tables ch(m,k,i) = cos(m a_k x_ik / 2) , sh(m,k,i) = sin(m a_k x_ik / 2) ! ---- !
+  subroutine trig_tables(N, D, X, L, K, ch, sh, a)
+    integer         , intent(in)  :: N , D , K
+    double precision, intent(in)  :: X(N,D) , L(3)
+    double precision, intent(out) :: ch(K,D,N) , sh(K,D,N) , a(3)
+    integer                       :: i , k2 , m
+    double precision              :: t
+    a = 0.d0
+    do k2 = 1, D
+      a(k2) = 2.d0*gcd_pi/L(k2)
     end do
-  end do
-  
-  do i = 1 , 3*N 
-    do j = 1 , 3*N 
-      df(j,i) = - df(i,j)
-    end do 
-  end do 
-     
-  der(:,1) = - sum(df,2)
-	
-  end if 
-
-  if (D == 2) then 
- 
-  do i=1,N-1
-    do j=i+1,N
-			  
-      ax = X(i,1)-X(j,1)         
-
-      ay = X(i,2)-X(j,2)     
-			
-      dist = (LLx**(-2)*(2.d0-2.d0*cos(LLx*ax))+LLy**(-2)*(2.d0-2.d0*cos(LLy*ay)))
-      
-      df(i,j)     = - dist**(-1.5d0)*LLx**(-1.d0)*sin(LLx*ax)
-      df(i+N,j+N) = - dist**(-1.5d0)*LLy**(-1.d0)*sin(LLy*ay)
-			
+    !$omp parallel do private(i,k2,m,t) schedule(static)
+    do i = 1, N
+      do k2 = 1, D
+        do m = 1, K
+          t = 0.5d0*dble(m)*a(k2)*X(i,k2)
+          ch(m,k2,i) = cos(t)
+          sh(m,k2,i) = sin(t)
+        end do
+      end do
     end do
-  end do
-  
-  do i = 1 ,2*N 
-    do j = 1 ,2*N 
-      df(j,i) = - df(i,j)
-    end do 
-  end do 
-
-  der(:,1) = - sum(df,2)
-  
-  end if 
-  
-  if (D == 1) then 
- 
-  do i=1,N-1
-    do j=i+1,N
-			  
-      ax = X(i,1)-X(j,1)
-        
-      dist = LLx**(-2)*(2.d0-2.d0*cos(LLx*ax))
-      
-      df(i,j)     = - dist**(-1.5d0)*LLx**(-1.d0)*sin(LLx*ax)
-			
-    end do
-  end do
-	
-  do i = 1 ,N 
-    do j = 1 ,N 
-      df(j,i) = - df(i,j)
-    end do 
-  end do 
-
-  der(:,1) = - sum(df,2)
-  
-  end if 
-  
-
-	
+    !$omp end parallel do
   end subroutine
-  
-  
-  subroutine hessian(N,D,X,Lx,Ly,Lz,H)
-	
-  implicit none
-	
-  ! ---- ! input  ! ---- ! 
-  
-  integer               , intent(in)         :: N , D  
-  double precision      , intent(in)         :: Lx , Ly , Lz 
-  double precision      , intent(in)         :: X(N,D)
-  
-  ! ---- ! local  ! ---- !  
-  
-  integer                                    :: i , j 
-  double precision , parameter               :: pi = acos(-1.0d0)
-  double precision                           :: LLx , LLy , LLz
-  double precision                           :: ax  ,  ay , az  
-  double precision                           :: dist 
-  ! ---- ! output ! ---- !  
-   
-  double precision     , intent(out)         :: H(D*N,D*N)
-  
-  
-  ! ---- ! code  ! ---- !
-  
-    LLx = 2.d0*pi/Lx
-    LLy = 2.d0*pi/Ly
-    LLz = 2.d0*pi/Lz
-  
-    H(:,:) = 0.d0
-			
-  if (D == 3) then
 
-  do i = 1,N
-    do j = 1,N
-        
-        if (j .ne. i) then 
-        
-        ax = X(i,1)-X(j,1)         
-        
-        ay = X(i,2)-X(j,2)
-        
-        az = X(i,3)-X(j,3)
-        
-        
-        dist = (LLx**(-2)*(2.d0-2.d0*cos(LLx*ax))+LLy**(-2)*(2.d0-2.d0*cos(LLy*ay))+LLz**(-2)*(2.d0-2.d0*cos(LLz*az)))
-        
-        ! ---- ! diagonal element    ! ---- !
-        
-        H(i,i)         = H(i,i)         +3*LLx**(-2.d0)*sin(LLx*ax)**2*dist**(-2.5d0)-cos(LLx*ax)*dist**(-1.5d0)
-        H(i+N,i+N)     = H(i+N,i+N)     +3*LLy**(-2.d0)*sin(LLy*ay)**2*dist**(-2.5d0)-cos(LLy*ay)*dist**(-1.5d0)
-        H(i+2*N,i+2*N) = H(i+2*N,i+2*N) +3*LLz**(-2.d0)*sin(LLz*az)**2*dist**(-2.5d0)-cos(LLz*az)*dist**(-1.5d0)
-
-        ! ---- ! Rx and Ry and Rz    ! ---- ! 
-        
-        H(i,j)         =                -3*LLx**(-2.d0)*sin(LLx*ax)**2*dist**(-2.5d0)+cos(LLx*ax)*dist**(-1.5d0)
-        H(i+N,j+N)     =                -3*LLy**(-2.d0)*sin(LLy*ay)**2*dist**(-2.5d0)+cos(LLy*ay)*dist**(-1.5d0)
-        H(i+2*N,j+2*N) =                -3*LLz**(-2.d0)*sin(LLz*az)**2*dist**(-2.5d0)+cos(LLz*az)*dist**(-1.5d0)
-        
-        ! ---- ! Rxy and Rxz and Ryz ! ---- ! 
-        
-        H(i,j+N)       =                -3*LLx**(-1)*LLy**(-1)*sin(LLx*ax)*sin(LLy*ay)*dist**(-2.5d0)
-        H(i,j+2*N)     =                -3*LLx**(-1)*LLz**(-1)*sin(LLx*ax)*sin(LLz*az)*dist**(-2.5d0)
-        H(i+N,j+2*N)   =                -3*LLy**(-1)*LLz**(-1)*sin(LLy*ay)*sin(LLz*az)*dist**(-2.5d0)
-        
-        ! ---- ! Rxy(i) and Rxz(i) and Ryz(i) ! ---- !
-          
-        H(i,i+N)       = H(i,i+N)       +3*LLx**(-1)*LLy**(-1)*sin(LLx*ax)*sin(LLy*ay)*dist**(-2.5d0)  
-        H(i,i+2*N)     = H(i,i+2*N)     +3*LLx**(-1)*LLz**(-1)*sin(LLx*ax)*sin(LLz*az)*dist**(-2.5d0)
-        H(i+N,i+2*N)   = H(i+N,i+2*N)   +3*LLy**(-1)*LLz**(-1)*sin(LLy*ay)*sin(LLz*az)*dist**(-2.5d0)  
-        
-        end if 
-        
+  ! ---- ! one pair, one axis: f = D_K^2(u), fp = f', fpp = f'' with u = x_i - x_j ! ---- !
+  pure subroutine pair_axis(K, ci, si, cj, sj, a, f, fp, fpp)
+    integer         , intent(in)  :: K
+    double precision, intent(in)  :: ci(K) , si(K) , cj(K) , sj(K) , a
+    double precision, intent(out) :: f , fp , fpp
+    integer                       :: m
+    double precision              :: s , c , s2
+    f = 0.d0 ; fp = 0.d0 ; fpp = 0.d0
+    do m = 1, K
+      s   = si(m)*cj(m) - ci(m)*sj(m)        ! sin(m a u/2)
+      c   = ci(m)*cj(m) + si(m)*sj(m)        ! cos(m a u/2)
+      s2  = s*s
+      f   = f   + gcd_c(m)*s2
+      fp  = fp  + dble(m)*gcd_c(m)*2.d0*s*c
+      fpp = fpp + dble(m*m)*gcd_c(m)*(1.d0 - 2.d0*s2)
     end do
-  end do
+    f  = 2.d0*f/(a*a)
+    fp = fp/a
+  end subroutine
 
-
-  do i = 1 , 3*N
-    do j = 1 , 3*N 
-      H(j,i) = H(i,j)
-    end do 
-  end do 
-  
-  end if 
-  
-  if (D == 2) then
-
-
-  do i = 1,N
-    do j = 1,N
-        
-        if (j .ne. i) then 
-        
-        ax = X(i,1)-X(j,1)         
-        
-        ay = X(i,2)-X(j,2)     
-        
-        
-        dist = (LLx**(-2)*(2.d0-2.d0*cos(LLx*ax))+LLy**(-2)*(2.d0-2.d0*cos(LLy*ay)))
-        
-        ! ---- ! diagonal element    ! ---- !
-        
-        H(i,i)         = H(i,i)         +3*LLx**(-2.d0)*sin(LLx*ax)**2*dist**(-2.5d0)-cos(LLx*ax)*dist**(-1.5d0)
-        H(i+N,i+N)     = H(i+N,i+N)     +3*LLy**(-2.d0)*sin(LLy*ay)**2*dist**(-2.5d0)-cos(LLy*ay)*dist**(-1.5d0)
-
-        ! ---- ! Rx and Ry     ! ---- ! 
-        
-        H(i,j)         =                -3*LLx**(-2.d0)*sin(LLx*ax)**2*dist**(-2.5d0)+cos(LLx*ax)*dist**(-1.5d0)
-        H(i+N,j+N)     =                -3*LLy**(-2.d0)*sin(LLy*ay)**2*dist**(-2.5d0)+cos(LLy*ay)*dist**(-1.5d0)
-        
-        ! ---- ! Rxy  ! ---- ! 
-        
-        H(i,j+N)       =                -3*LLx**(-1)*LLy**(-1)*sin(LLx*ax)*sin(LLy*ay)*dist**(-2.5d0)
-        
-        ! ---- ! Rxy(i) ! ---- !
-          
-        H(i,i+N)       = H(i,i+N)       +3*LLx**(-1)*LLy**(-1)*sin(LLx*ax)*sin(LLy*ay)*dist**(-2.5d0)    
-        
-        end if 
-        
+  ! ---- ! energy and force in one pass ! ---- !
+  subroutine energy_force(N, D, X, Lx, Ly, Lz, E, F)
+    integer         , intent(in)  :: N , D
+    double precision, intent(in)  :: X(N,D) , Lx , Ly , Lz
+    double precision, intent(out) :: E , F(N,D)
+    double precision, allocatable :: ch(:,:,:) , sh(:,:,:)
+    double precision              :: Lb(3) , a(3) , S , r , g , fk(3) , fpk(3) , fpp
+    integer                       :: K , i , j , k2
+    if (.not. allocated(gcd_c)) call gcd_set_order(1)
+    K = gcd_order
+    Lb = (/ Lx , Ly , Lz /)
+    allocate(ch(K,D,N), sh(K,D,N))
+    call trig_tables(N, D, X, Lb, K, ch, sh, a)
+    E = 0.d0 ; F = 0.d0
+    !$omp parallel do private(i,j,k2,S,r,g,fk,fpk,fpp) reduction(+:E,F) schedule(dynamic,8)
+    do i = 1, N-1
+      do j = i+1, N
+        S = 0.d0
+        do k2 = 1, D
+          call pair_axis(K, ch(:,k2,i), sh(:,k2,i), ch(:,k2,j), sh(:,k2,j), a(k2), fk(k2), fpk(k2), fpp)
+          S = S + fk(k2)
+        end do
+        r = 1.d0/sqrt(S)
+        E = E + r
+        do k2 = 1, D
+          g = 0.5d0*r*r*r*fpk(k2)          ! force on i along k  ( = - dE/dx_i,k )
+          F(i,k2) = F(i,k2) + g
+          F(j,k2) = F(j,k2) - g
+        end do
+      end do
     end do
-  end do
+    !$omp end parallel do
+    deallocate(ch, sh)
+  end subroutine
 
+  ! ---- ! Y(:,:,v) = H V(:,:,v) for nv vectors, without building H ! ---- !
+  subroutine hessian_vec(N, D, X, Lx, Ly, Lz, nv, V, Y)
+    integer         , intent(in)  :: N , D , nv
+    double precision, intent(in)  :: X(N,D) , Lx , Ly , Lz , V(N,D,nv)
+    double precision, intent(out) :: Y(N,D,nv)
+    double precision, allocatable :: ch(:,:,:) , sh(:,:,:)
+    double precision              :: Lb(3) , a(3) , S , r , r3 , r5 , fk(3) , fpk(3) , fppk(3) , h(3,3) , dv(3) , t
+    integer                       :: K , i , j , k2 , l , iv
+    if (.not. allocated(gcd_c)) call gcd_set_order(1)
+    K = gcd_order
+    Lb = (/ Lx , Ly , Lz /)
+    allocate(ch(K,D,N), sh(K,D,N))
+    call trig_tables(N, D, X, Lb, K, ch, sh, a)
+    Y = 0.d0
+    !$omp parallel do private(i,j,k2,l,iv,S,r,r3,r5,fk,fpk,fppk,h,dv,t) reduction(+:Y) schedule(dynamic,8)
+    do i = 1, N-1
+      do j = i+1, N
+        S = 0.d0
+        do k2 = 1, D
+          call pair_axis(K, ch(:,k2,i), sh(:,k2,i), ch(:,k2,j), sh(:,k2,j), a(k2), fk(k2), fpk(k2), fppk(k2))
+          S = S + fk(k2)
+        end do
+        r = 1.d0/sqrt(S) ; r3 = r*r*r ; r5 = r3*r*r
+        do k2 = 1, D
+          do l = 1, D
+            h(k2,l) = 0.75d0*r5*fpk(k2)*fpk(l)
+          end do
+          h(k2,k2) = h(k2,k2) - 0.5d0*r3*fppk(k2)
+        end do
+        do iv = 1, nv
+          do l = 1, D
+            dv(l) = V(i,l,iv) - V(j,l,iv)
+          end do
+          do k2 = 1, D
+            t = 0.d0
+            do l = 1, D
+              t = t + h(k2,l)*dv(l)
+            end do
+            Y(i,k2,iv) = Y(i,k2,iv) + t
+            Y(j,k2,iv) = Y(j,k2,iv) - t
+          end do
+        end do
+      end do
+    end do
+    !$omp end parallel do
+    deallocate(ch, sh)
+  end subroutine
 
-  do i = 1 , 2*N
-    do j = 1 , 2*N 
-      H(j,i) = H(i,j)
-    end do 
-  end do 
-  
-  end if 
-  
+  ! ---- ! energy only (kept for compatibility) ! ---- !
+  subroutine energy(N, D, X, Lx, Ly, Lz, E)
+    integer         , intent(in)  :: N , D
+    double precision, intent(in)  :: X(N,D) , Lx , Ly , Lz
+    double precision, intent(out) :: E
+    double precision, allocatable :: F(:,:)
+    allocate(F(N,D))
+    call energy_force(N, D, X, Lx, Ly, Lz, E, F)
+    deallocate(F)
+  end subroutine
+
+  ! ---- ! force only, old layout der(D*N,1) (kept for compatibility) ! ---- !
+  subroutine diff(N, D, X, Lx, Ly, Lz, der)
+    integer         , intent(in)  :: N , D
+    double precision, intent(in)  :: X(N,D) , Lx , Ly , Lz
+    double precision, intent(out) :: der(D*N,1)
+    double precision              :: E
+    double precision, allocatable :: F(:,:)
+    allocate(F(N,D))
+    call energy_force(N, D, X, Lx, Ly, Lz, E, F)
+    der(:,1) = reshape(F, (/ D*N /))
+    deallocate(F)
+  end subroutine
+
+  ! ---- ! dense Hessian (DN x DN); each thread owns the columns of its electrons ! ---- !
+  subroutine hessian(N, D, X, Lx, Ly, Lz, H)
+    integer         , intent(in)  :: N , D
+    double precision, intent(in)  :: X(N,D) , Lx , Ly , Lz
+    double precision, intent(out) :: H(D*N,D*N)
+    double precision, allocatable :: ch(:,:,:) , sh(:,:,:)
+    double precision              :: Lb(3) , a(3) , S , r , r3 , r5 , fk(3) , fpk(3) , fppk(3) , hkl
+    integer                       :: K , i , j , k2 , l , ik
+    if (.not. allocated(gcd_c)) call gcd_set_order(1)
+    K = gcd_order
+    Lb = (/ Lx , Ly , Lz /)
+    allocate(ch(K,D,N), sh(K,D,N))
+    call trig_tables(N, D, X, Lb, K, ch, sh, a)
+    !$omp parallel do private(i,j,k2,l,ik,S,r,r3,r5,fk,fpk,fppk,hkl) schedule(dynamic,4)
+    do i = 1, N
+      do k2 = 1, D
+        H(:, i+(k2-1)*N) = 0.d0
+      end do
+      do j = 1, N
+        if (j == i) cycle
+        S = 0.d0
+        do k2 = 1, D
+          call pair_axis(K, ch(:,k2,i), sh(:,k2,i), ch(:,k2,j), sh(:,k2,j), a(k2), fk(k2), fpk(k2), fppk(k2))
+          S = S + fk(k2)
+        end do
+        r = 1.d0/sqrt(S) ; r3 = r*r*r ; r5 = r3*r*r
+        do k2 = 1, D
+          ik = i+(k2-1)*N
+          do l = 1, D
+            hkl = 0.75d0*r5*fpk(k2)*fpk(l)
+            if (k2 == l) hkl = hkl - 0.5d0*r3*fppk(k2)
+            H(i+(l-1)*N, ik) = H(i+(l-1)*N, ik) + hkl
+            H(j+(l-1)*N, ik) = - hkl
+          end do
+        end do
+      end do
+    end do
+    !$omp end parallel do
+    deallocate(ch, sh)
+  end subroutine
+
+  subroutine madelung_print(N,D,E,Lx,Ly,Lz,io)
+  ! ---- ! energy per electron with a uniform neutralizing background (2D, 3D):  ! ---- !
+  ! ---- ! E/N - N <1/D_K>/2 , and the coefficient of 1/r_s (Wigner-Seitz radius) ! ---- !
+  integer               , intent(in)         :: N , D , io
+  double precision      , intent(in)         :: E , Lx , Ly , Lz
+  double precision                           :: vbar , Eb , rs , vol
+
+  write(io,'(a)') "____________________________________________________________________________________________"
+  write(io,'(a)') ""
+  write(io,'(a,i4)') "General Clifford distance, order K = " , gcd_order
+  write(io,'(a,f24.16)') "Energy per electron (no background)          = " , E/N
   if (D == 1) then
+    write(io,'(a)') "1D: the background energy diverges (logarithmically); no Madelung energy printed"
+    return
+  end if
+  vbar = gcd_mean_inverse(D, Lx, Ly, Lz)
+  Eb   = E/N - 0.5d0*N*vbar
+  if (D == 2) then
+    vol = Lx*Ly/N ; rs = sqrt(vol/gcd_pi)
+  else
+    vol = Lx*Ly*Lz/N ; rs = (3.d0*vol/(4.d0*gcd_pi))**(1.d0/3.d0)
+  end if
+  write(io,'(a,f24.16)') "<1/D_K> over the torus                       = " , vbar
+  write(io,'(a,f24.16)') "Energy per electron with uniform background  = " , Eb
+  write(io,'(a,f24.16)') "Wigner-Seitz radius r_s                      = " , rs
+  write(io,'(a,f24.16)') "Madelung coefficient  (E/N) * r_s            = " , Eb*rs
+  write(io,'(a)') ""
+  end subroutine
 
-
-  do i = 1,N 
-    do j = 1,N
-        
-        if (j .ne. i) then 
-        
-        ax = X(i,1)-X(j,1)        
-        
-        dist = LLx**(-2)*(2.d0-2.d0*cos(LLx*ax))
-        
-        ! ---- ! diagonal element    ! ---- !
-        
-        H(i,i)         = H(i,i)         +3*LLx**(-2.d0)*sin(LLx*ax)**2*dist**(-2.5d0)-cos(LLx*ax)*dist**(-1.5d0)
-
-        ! ---- ! Rx   ! ---- ! 
-        
-        H(i,j)         =                -3*LLx**(-2.d0)*sin(LLx*ax)**2*dist**(-2.5d0)+cos(LLx*ax)*dist**(-1.5d0)
-         
-        end if 
-        
-    end do
-  end do
-
-
-  do i = 1 , N
-    do j = 1 , N 
-      H(j,i) = H(i,j)
-    end do 
-  end do 
-  
-  end if 
-  
-  
-  endsubroutine
-  
+end module thomson_energy

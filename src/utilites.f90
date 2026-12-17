@@ -441,96 +441,20 @@ subroutine print_geo(N,D,geo,file_index)
   end subroutine
   
 subroutine PBC(N,D,X,Lx,Ly,Lz)
-
-  implicit none 
-	
-  ! ---- ! input  ! ---- ! 
-  
-  integer              , intent(in)          :: N  , D  
+  ! ---- ! put every coordinate back in (0 , L] ! ---- !
+  implicit none
+  integer              , intent(in)          :: N  , D
   double precision     , intent(in)          :: Lx,Ly,lz
-  
-  ! ---- ! local  ! ---- !  
-  
-  integer                                    :: i 
-  
-  ! ---- ! output ! ---- !  
-  
   double precision  , intent(inout)          :: X(N,D)
-  
-  ! ---- ! code  ! ---- !
-	
-  if ( D == 3 ) then 
-    
-    do i = 1,N
-    
-      do while (X(i,1) <= 0 )
-         X(i,1) = X(i,1) + Lx
-      end do 
-      
-      do while (X(i,2) <= 0 )
-         X(i,2) = X(i,2) + Ly
-      end do
-      
-      do while (X(i,3) <= 0 )
-         X(i,3) = X(i,3) + Lz
-      end do
-      
-      do while (X(i,1) > Lx)
-        X(i,1) = X(i,1) - Lx 
-      end do 
-      
-      do while (X(i,2) > Ly)
-        X(i,2) = X(i,2) - Ly 
-      end do 
-      
-      do while (X(i,3) > Lz)
-        X(i,3) = X(i,3) - Lz 
-      end do 
-      
+  double precision                           :: L(3)
+  integer                                    :: i , k
+  L = (/ Lx , Ly , Lz /)
+  do k = 1, D
+    do i = 1, N
+      X(i,k) = X(i,k) - L(k)*floor(X(i,k)/L(k))
+      if (X(i,k) <= 0.d0) X(i,k) = X(i,k) + L(k)
     end do
-    
-  end if 
-	
-  if ( D == 2 ) then 
-    
-    do i = 1,N
-
-      do while (X(i,1) <= 0 )
-         X(i,1) = X(i,1) + Lx
-      end do 
-      
-      do while (X(i,2) <= 0 )
-         X(i,2) = X(i,2) + Ly
-      end do
-      
-      do while (X(i,1) > Lx)
-        X(i,1) = X(i,1) - Lx 
-      end do 
-      
-      do while (X(i,2) > Ly)
-        X(i,2) = X(i,2) - Ly 
-      end do 
-       
-    end do
-    
-  end if 
-  
-    if ( D == 1 ) then 
-    
-    do i = 1,N
-    
-      do while (X(i,1) <= 0 )
-         X(i,1) = X(i,1) + Lx
-      end do 
-      
-      do while (X(i,1) > Lx)
-        X(i,1) = X(i,1) - Lx 
-      end do 
-     
-    end do
-    
-  end if 
-	  
+  end do
   end subroutine
   
   subroutine N_geo(N,D,X,lambda,conj_s)
@@ -601,7 +525,7 @@ subroutine PBC(N,D,X,Lx,Ly,Lz)
   allocate(work(3*N))
   lwork = size(work)
 
-  call dsyev('V','U',N,A,N,e,work,lwork,info)
+  call dsyev('N','U',N,A,N,e,work,lwork,info)
  
   if(info /= 0) then 
     write(file_index,'(a)') 'Problem in diagonalize_matrix (dsyev)!!'
@@ -647,7 +571,7 @@ subroutine PBC(N,D,X,Lx,Ly,Lz)
 
   integer,intent(in)            :: N , D 
   integer,intent(in)            :: file_index
-  double precision ,intent(in)  :: X(N*D,N*D) 
+  double precision ,intent(in)  :: X(N,D) 
   double precision ,intent(in)  :: Lx,Ly,Lz
 
 ! Local variables
