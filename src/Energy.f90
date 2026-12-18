@@ -24,11 +24,11 @@ module thomson_energy
   private
   public :: energy , diff , energy_force , hessian , hessian_vec , madelung_print , trig_tables , pair_axis
   public :: qch , set_charges , all_same_charge , site_potential , nearest_distance
-  public :: qp , use_quad , site_potential_q
+  public :: qp , use_quad , site_potential_q , gcd_mean_inverse_q
 
   ! ---- ! quadruple precision where the compiler has it (gfortran: real(16)), else double ! ---- !
   integer, parameter :: qp = max(selected_real_kind(33, 4931), selected_real_kind(15, 307))
-  logical            :: use_quad = .false.
+  logical            :: use_quad = .true.
 
   double precision, allocatable :: qch(:)        ! charge of every site (default -1)
 
@@ -432,5 +432,111 @@ contains
     end do
     r0 = sqrt(dmin)
   end function
+
+  ! ---- ! <1/D_K> over the torus in quad: Gauss-Legendre after a Duffy transform      ! ---- !
+  ! ---- ! (as gcd_mean_inverse). D_K^2 is a sum over axes, and on each face the axis  ! ---- !
+  ! ---- ! values depend on (t) or (t,x) only: they are tabulated, O(ng^2) trig calls. ! ---- !
+  function gcd_mean_inverse_q(D, Lq, ng) result(vbar)
+    integer , intent(in)  :: D , ng
+    real(qp), intent(in)  :: Lq(3)
+    real(qp)              :: vbar
+    real(qp), allocatable :: x(:) , w(:) , c(:) , f1(:) , f2(:,:) , f3(:,:)
+    real(qp)              :: piq , pr , tot , t , wt , fsum , part
+    integer               :: K , m , jj , face , d1 , d2 , d3 , i , j , kk
+    K   = gcd_order
+    piq = 4.0_qp*atan(1.0_qp)
+    allocate(c(K), x(ng), w(ng), f1(ng), f2(ng,ng), f3(ng,ng))
+    do m = 1, K
+      pr = 1.0_qp
+      do jj = 1, m
+        pr = pr*real(K-jj+1, qp)/real(K+jj, qp)
+      end do
+      c(m) = 4.0_qp*real((-1)**(m+1), qp)/real(m*m, qp)*pr
+    end do
+    call gauleg_q(ng, x, w)
+    tot = 0.0_qp
+    if (D == 2 .or. D == 3) then
+      do face = 1, D
+        if (D == 2) then
+          d1 = face ; d2 = 3 - face ; d3 = 0
+        else
+          d1 = face ; d2 = mod(face,3)+1 ; d3 = mod(face+1,3)+1
+        end if
+        do i = 1, ng
+          t = 0.5_qp*(x(i)+1.0_qp)
+          f1(i) = axis_q(0.5_qp*t*Lq(d1), Lq(d1))
+          do j = 1, ng
+            f2(j,i) = axis_q(0.5_qp*t*x(j)*Lq(d2), Lq(d2))
+            if (D == 3) f3(j,i) = axis_q(0.5_qp*t*x(j)*Lq(d3), Lq(d3))
+          end do
+        end do
+        part = 0.0_qp
+        !$omp parallel do private(i,j,kk,t,wt,fsum) reduction(+:part) schedule(static)
+        do i = 1, ng
+          t = 0.5_qp*(x(i)+1.0_qp) ; wt = 0.5_qp*w(i)
+          do j = 1, ng
+            if (D == 2) then
+              part = part + 2.0_qp*wt*w(j)*0.25_qp*t*Lq(1)*Lq(2)/sqrt(f1(i) + f2(j,i))
+            else
+              fsum = 0.0_qp
+              do kk = 1, ng
+                fsum = fsum + w(kk)/sqrt(f1(i) + f2(j,i) + f3(kk,i))
+              end do
+              part = part + 2.0_qp*wt*w(j)*0.125_qp*t*t*Lq(1)*Lq(2)*Lq(3)*fsum
+            end if
+          end do
+        end do
+        !$omp end parallel do
+        tot = tot + part
+      end do
+      if (D == 2) then
+        vbar = tot/(Lq(1)*Lq(2))
+      else
+        vbar = tot/(Lq(1)*Lq(2)*Lq(3))
+      end if
+    else
+      vbar = huge(1.0_qp)
+    end if
+    deallocate(c, x, w, f1, f2, f3)
+  contains
+    real(qp) function axis_q(u, L)              ! D_K^2(u) along one axis, in quad
+      real(qp), intent(in) :: u , L
+      real(qp)             :: t1 , c1 , s1 , cmh , smh , tmp , f
+      integer              :: mm
+      t1  = piq*u/L
+      c1  = cos(t1) ; s1 = sin(t1)
+      cmh = c1 ; smh = s1 ; f = c(1)*s1*s1
+      do mm = 2, K
+        tmp = cmh*c1 - smh*s1
+        smh = smh*c1 + cmh*s1
+        cmh = tmp
+        f   = f + c(mm)*smh*smh
+      end do
+      axis_q = 2.0_qp*f*(L/(2.0_qp*piq))**2
+    end function
+  end function
+
+  subroutine gauleg_q(n, x, w)
+    integer , intent(in)  :: n
+    real(qp), intent(out) :: x(n) , w(n)
+    integer               :: i , j , it
+    real(qp)              :: z , z1 , p1 , p2 , p3 , pp , piq
+    piq = 4.0_qp*atan(1.0_qp)
+    do i = 1, (n+1)/2
+      z = cos(piq*(real(i,qp)-0.25_qp)/(real(n,qp)+0.5_qp))
+      do it = 1, 100
+        p1 = 1.0_qp ; p2 = 0.0_qp
+        do j = 1, n
+          p3 = p2 ; p2 = p1
+          p1 = ((2.0_qp*j-1.0_qp)*z*p2 - (j-1.0_qp)*p3)/j
+        end do
+        pp = n*(z*p1 - p2)/(z*z - 1.0_qp)
+        z1 = z ; z = z1 - p1/pp
+        if (abs(z-z1) < 1.0e-32_qp) exit
+      end do
+      x(i) = -z ; x(n+1-i) = z
+      w(i) = 2.0_qp/((1.0_qp - z*z)*pp*pp) ; w(n+1-i) = w(i)
+    end do
+  end subroutine
 
 end module thomson_energy

@@ -335,6 +335,8 @@ program Thomson
           real(qp)        , allocatable :: phiq(:)
           real(qp)                      :: r0q , d2q , dxq
           double precision              :: r0 , Echk , qv , mmean , mdev
+          double precision              :: Qtot , vbd , Ebd , rsd
+          real(qp)                      :: Qq , vbq , Ebq , rsq
           integer                       :: k2 , jj
           integer                       :: ns_ , is , j , cnt
           logical         , allocatable :: done(:)
@@ -422,6 +424,51 @@ program Thomson
             end do
           end if
           write(10,'(a)') ""
+          ! ---- ! charged cell: uniform neutralizing background, E_b/N = sum_A q_A (phi_A - Q <1/D_K>)/(2N) ! ---- !
+          Qtot = sum(qch)
+          if (abs(Qtot) > 1.d-10 .and. space >= 2) then
+            if (use_quad) then
+              Qq  = sum(real(qch, qp))
+              vbq = gcd_mean_inverse_q(space, Lq, 96)
+              Ebq = 0.0_qp
+              do is = 1, ns_
+                Ebq = Ebq + real(mult(is),qp)*real(qch(sites(is)),qp)*(phiq(is) - Qq*vbq)
+              end do
+              Ebq = 0.5_qp*Ebq/real(n_ele, qp)
+              if (space == 3) then
+                rsq = (3.0_qp*Lq(1)*Lq(2)*Lq(3)/(16.0_qp*atan(1.0_qp)*real(n_ele,qp)))**(1.0_qp/3.0_qp)
+              else
+                rsq = sqrt(Lq(1)*Lq(2)/(4.0_qp*atan(1.0_qp)*real(n_ele,qp)))
+              end if
+              write(10,'(a)') "   charged cell, uniform neutralizing background (quad):"
+              write(10,'(a,f44.34)') "   <1/D_K> over the torus           = ", vbq
+              write(10,'(a,f44.34)') "   energy per site with background  = ", Ebq
+              if (all_same_charge()) then
+                write(10,'(a,f44.34)') "   Wigner-Seitz radius r_s          = ", rsq
+                write(10,'(a,f44.34)') "   Madelung coefficient (E/N) r_s   = ", Ebq*rsq
+              end if
+            else
+              vbd = gcd_mean_inverse(space, Lx, Ly, Lz)
+              Ebd = 0.d0
+              do is = 1, ns_
+                Ebd = Ebd + mult(is)*qch(sites(is))*(phi(is) - Qtot*vbd)
+              end do
+              Ebd = 0.5d0*Ebd/n_ele
+              if (space == 3) then
+                rsd = (3.d0*Lx*Ly*Lz/(4.d0*gcd_pi*n_ele))**(1.d0/3.d0)
+              else
+                rsd = sqrt(Lx*Ly/(gcd_pi*n_ele))
+              end if
+              write(10,'(a)') "   charged cell, uniform neutralizing background (double):"
+              write(10,'(a,f26.16)') "   <1/D_K> over the torus           = ", vbd
+              write(10,'(a,f26.16)') "   energy per site with background  = ", Ebd
+              if (all_same_charge()) then
+                write(10,'(a,f26.16)') "   Wigner-Seitz radius r_s          = ", rsd
+                write(10,'(a,f26.16)') "   Madelung coefficient (E/N) r_s   = ", Ebd*rsd
+              end if
+            end if
+            write(10,'(a)') ""
+          end if
         end subroutine
 
         ! ---- ! energy and force (full, or on the inequivalent sites) ! ---- !

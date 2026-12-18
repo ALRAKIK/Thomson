@@ -348,7 +348,8 @@ subroutine first_geo(arg,N,D,Lx,Ly,Lz,ra,mu,geo,q,nlines)
 end subroutine
 
 subroutine read_extra(arg,ns,madel,r0user,quad)
-  ! ---- ! keywords:  supercell n1 n2 n3 | madelung | r0 value | precision quad ! ---- !
+  ! ---- ! keywords:  supercell n1 n2 n3 | madelung | r0 value | precision quad/double ! ---- !
+  ! ---- ! quad is the default; "precision double" switches it off            ! ---- !
   implicit none
   character (len = 50 ), intent(in)          :: arg
   integer              , intent(out)         :: ns(3)
@@ -357,7 +358,7 @@ subroutine read_extra(arg,ns,madel,r0user,quad)
   logical              , intent(out)         :: quad
   character (len = 20 )                      :: key , val
   integer                                    :: ios
-  ns = 1 ; madel = .false. ; r0user = -1.d0 ; quad = .false.
+  ns = 1 ; madel = .false. ; r0user = -1.d0 ; quad = .true.
   open (23, file = arg, status = 'old')
   do
     read (23, *, iostat = ios) key
@@ -372,7 +373,7 @@ subroutine read_extra(arg,ns,madel,r0user,quad)
     else if (trim(key) == "precision") then
       backspace (23)
       read (23, *, iostat = ios) key , val
-      quad = (ios == 0 .and. trim(val) == "quad")
+      if (ios == 0) quad = (trim(val) /= "double")
     else if (trim(key) == "r0") then
       backspace (23)
       read (23, *, iostat = ios) key , r0user
